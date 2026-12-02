@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
@@ -11,20 +13,19 @@ final notificationServiceProvider = Provider<NotificationService>((ref) {
   return NotificationService();
 });
 
-/// Wraps local notification scheduling and timezone setup for tasks and planned activities.
+/// Wraps alarm-grade local notification scheduling, permissions, and payloads.
 class NotificationService {
   NotificationService([FlutterLocalNotificationsPlugin? plugin])
       : _plugin = plugin ?? FlutterLocalNotificationsPlugin();
 
-  static const String _taskChannelId = 'task_reminders';
-  static const String _taskChannelName = 'Task Reminders';
-  static const String _taskChannelDescription =
-      'Scheduled reminders for upcoming tasks';
+  static const String alarmChannelId = 'schedular_alarm_channel_v2';
+  static const String alarmChannelName = 'Scheduled Alarms';
+  static const String alarmChannelDescription =
+      'High-priority alarm alerts for scheduled tasks and planned activities';
 
-  static const String _activityChannelId = 'activity_reminders';
-  static const String _activityChannelName = 'Planned Activities';
-  static const String _activityChannelDescription =
-      'Alerts when a planned schedule block starts';
+  static const String actionMarkDone = 'MARK_DONE';
+  static const String actionStartTimer = 'START_TIMER';
+  static const String actionSnooze10m = 'SNOOZE_10M';
 
   /// Notification ID offset so planned activity IDs never collide with task IDs.
   static const int activityNotificationOffset = 100000;
@@ -32,8 +33,39 @@ class NotificationService {
   final FlutterLocalNotificationsPlugin _plugin;
   bool _initialized = false;
 
-  /// Initializes timezone data, local timezone, and platform notification channels.
-  Future<void> initialize() async {
+  /// Encodes structured metadata for notification action handling.
+  static String encodePayload({
+    required String type,
+    required int id,
+    required String title,
+    int? categoryId,
+  }) {
+    return jsonEncode({
+      'type': type,
+      'id': id,
+      'title': title,
+      'categoryId': categoryId,
+    });
+  }
+
+  /// Decodes a notification JSON payload, returning `null` if invalid.
+  static Map<String, dynamic>? decodePayload(String? rawPayload) {
+    if (rawPayload == null || rawPayload.trim().isEmpty) return null;
+    try {
+      final decoded = jsonDecode(rawPayload);
+      if (decoded is Map<String, dynamic>) return decoded;
+      return null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Initializes timezone data, local timezone, action callbacks, and alarm channel.
+  Future<void> initialize({
+    DidReceiveNotificationResponseCallback? onDidReceiveNotificationResponse,
+    DidReceiveBackgroundNotificationResponseCallback?
+        onDidReceiveBackgroundNotificationResponse,
+  }) async {
     if (_initialized) return;
 
     _initializeLocalTimezone();
@@ -62,25 +94,24 @@ class NotificationService {
       windows: windowsSettings,
     );
 
-    await _plugin.initialize(settings: initSettings);
+    await _plugin.initialize(
+      settings: initSettings,
+      onDidReceiveNotificationResponse: onDidReceiveNotificationResponse,
+      onDidReceiveBackgroundNotificationResponse:
+          onDidReceiveBackgroundNotificationResponse,
+    );
 
     if (defaultTargetPlatform == TargetPlatform.android) {
       final androidPlugin = _plugin.resolvePlatformSpecificImplementation<
           AndroidFlutterLocalNotificationsPlugin>();
       await androidPlugin?.createNotificationChannel(
         const AndroidNotificationChannel(
-          _taskChannelId,
-          _taskChannelName,
-          description: _taskChannelDescription,
-          importance: Importance.high,
-        ),
-      );
-      await androidPlugin?.createNotificationChannel(
-        const AndroidNotificationChannel(
-          _activityChannelId,
-          _activityChannelName,
-          description: _activityChannelDescription,
-          importance: Importance.high,
+          alarmChannelId,
+          alarmChannelName,
+          description: alarmChannelDescription,
+          importance: Importance.max,
+          enableVibration: true,
+          audioAttributesUsage: AudioAttributesUsage.alarm,
         ),
       );
     }
@@ -108,11 +139,12 @@ class NotificationService {
     }
   }
 
-  /// Schedules a local reminder notification for a task at [scheduledAt].
+  /// Schedules an alarm-grade reminder notification for a task at [scheduledAt].
   Future<void> scheduleTaskReminder({
     required int taskId,
     required String title,
     required DateTime scheduledAt,
+    int? categoryId,
   }) async {
     await initialize();
 
@@ -125,12 +157,25 @@ class NotificationService {
 
     await _scheduleNotification(
       notificationId: taskId,
-      channelId: _taskChannelId,
-      channelName: _taskChannelName,
-      channelDescription: _taskChannelDescription,
       notificationTitle: 'Task Reminder',
       notificationBody: title,
       scheduledAt: scheduledAt,
+      payload: encodePayload(
+        type: 'task',
+        id: taskId,
+        title: title,
+        categoryId: categoryId,
+      ),
+      actions: const [
+        AndroidNotificationAction(
+          actionMarkDone,
+          'Mark Done',
+        ),
+        AndroidNotificationAction(
+          actionSnooze10m,
+          'Snooze 10m',
+        ),
+      ],
     );
   }
 
@@ -141,11 +186,12 @@ class NotificationService {
     await _plugin.cancel(id: taskId);
   }
 
-  /// Schedules a local reminder notification for a planned activity at [scheduledAt].
+  /// Schedules an alarm-grade reminder for a planned activity at [scheduledAt].
   Future<void> scheduleActivityReminder({
     required int activityId,
     required String title,
     required DateTime scheduledAt,
+    int? categoryId,
   }) async {
     await initialize();
 
@@ -158,12 +204,25 @@ class NotificationService {
 
     await _scheduleNotification(
       notificationId: activityNotificationOffset + activityId,
-      channelId: _activityChannelId,
-      channelName: _activityChannelName,
-      channelDescription: _activityChannelDescription,
       notificationTitle: 'Planned Block Starting',
       notificationBody: title,
       scheduledAt: scheduledAt,
+      payload: encodePayload(
+        type: 'activity',
+        id: activityId,
+        title: title,
+        categoryId: categoryId,
+      ),
+      actions: const [
+        AndroidNotificationAction(
+          actionStartTimer,
+          'Start Timer',
+        ),
+        AndroidNotificationAction(
+          actionSnooze10m,
+          'Snooze 10m',
+        ),
+      ],
     );
   }
 
@@ -186,6 +245,7 @@ class NotificationService {
           taskId: task.id,
           title: task.title,
           scheduledAt: reminderAt,
+          categoryId: task.categoryId,
         );
       }
     }
@@ -202,6 +262,7 @@ class NotificationService {
           activityId: activity.id,
           title: activity.title,
           scheduledAt: activity.startTime,
+          categoryId: activity.categoryId,
         );
       }
     }
@@ -209,27 +270,30 @@ class NotificationService {
 
   Future<void> _scheduleNotification({
     required int notificationId,
-    required String channelId,
-    required String channelName,
-    required String channelDescription,
     required String notificationTitle,
     required String notificationBody,
     required DateTime scheduledAt,
+    required String payload,
+    required List<AndroidNotificationAction> actions,
   }) async {
     final scheduledDate = tz.TZDateTime.from(scheduledAt, tz.local);
     final details = NotificationDetails(
       android: AndroidNotificationDetails(
-        channelId,
-        channelName,
-        channelDescription: channelDescription,
-        importance: Importance.high,
-        priority: Priority.high,
+        alarmChannelId,
+        alarmChannelName,
+        channelDescription: alarmChannelDescription,
+        importance: Importance.max,
+        priority: Priority.max,
+        category: AndroidNotificationCategory.alarm,
+        audioAttributesUsage: AudioAttributesUsage.alarm,
+        fullScreenIntent: true,
+        enableVibration: true,
+        actions: actions,
       ),
       iOS: const DarwinNotificationDetails(),
       macOS: const DarwinNotificationDetails(),
     );
 
-    final scheduleMode = await _resolveAndroidScheduleMode();
     try {
       await _plugin.zonedSchedule(
         id: notificationId,
@@ -237,36 +301,24 @@ class NotificationService {
         body: notificationBody,
         scheduledDate: scheduledDate,
         notificationDetails: details,
-        androidScheduleMode: scheduleMode,
+        payload: payload,
+        androidScheduleMode: AndroidScheduleMode.alarmClock,
       );
     } on PlatformException catch (error) {
-      if (error.code == 'exact_alarms_not_permitted' &&
-          scheduleMode != AndroidScheduleMode.inexactAllowWhileIdle) {
+      if (error.code == 'exact_alarms_not_permitted') {
         await _plugin.zonedSchedule(
           id: notificationId,
           title: notificationTitle,
           body: notificationBody,
           scheduledDate: scheduledDate,
           notificationDetails: details,
+          payload: payload,
           androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
         );
       } else {
         rethrow;
       }
     }
-  }
-
-  Future<AndroidScheduleMode> _resolveAndroidScheduleMode() async {
-    if (defaultTargetPlatform != TargetPlatform.android) {
-      return AndroidScheduleMode.exactAllowWhileIdle;
-    }
-    final androidPlugin = _plugin.resolvePlatformSpecificImplementation<
-        AndroidFlutterLocalNotificationsPlugin>();
-    final canExact =
-        await androidPlugin?.canScheduleExactNotifications() ?? false;
-    return canExact
-        ? AndroidScheduleMode.exactAllowWhileIdle
-        : AndroidScheduleMode.inexactAllowWhileIdle;
   }
 
   void _initializeLocalTimezone() {

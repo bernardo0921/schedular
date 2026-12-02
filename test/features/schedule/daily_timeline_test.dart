@@ -1,8 +1,10 @@
+import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:schedule/core/database/app_database.dart';
 import 'package:schedule/core/database/database_provider.dart';
+import 'package:schedule/core/notifications/notification_action_handler.dart';
 import 'package:schedule/core/notifications/notification_service.dart';
 import 'package:schedule/core/utils/date_time_utils.dart';
 import 'package:schedule/features/activities/data/activity_repository.dart';
@@ -15,12 +17,29 @@ import 'package:schedule/features/tasks/data/task_repository.dart';
 import '../../helpers/test_database.dart';
 
 class _FakeNotificationService implements NotificationService {
-  final List<({int activityId, String title, DateTime scheduledAt})>
-      scheduledActivities = [];
+  final List<
+      ({
+        int taskId,
+        String title,
+        DateTime scheduledAt,
+        int? categoryId,
+      })> scheduledTasks = [];
+  final List<int> canceledTasks = [];
+  final List<
+      ({
+        int activityId,
+        String title,
+        DateTime scheduledAt,
+        int? categoryId,
+      })> scheduledActivities = [];
   final List<int> canceledActivities = [];
 
   @override
-  Future<void> initialize() async {}
+  Future<void> initialize({
+    DidReceiveNotificationResponseCallback? onDidReceiveNotificationResponse,
+    DidReceiveBackgroundNotificationResponseCallback?
+        onDidReceiveBackgroundNotificationResponse,
+  }) async {}
 
   @override
   Future<void> requestPermissions() async {}
@@ -30,20 +49,34 @@ class _FakeNotificationService implements NotificationService {
     required int taskId,
     required String title,
     required DateTime scheduledAt,
-  }) async {}
+    int? categoryId,
+  }) async {
+    scheduledTasks.add((
+      taskId: taskId,
+      title: title,
+      scheduledAt: scheduledAt,
+      categoryId: categoryId,
+    ));
+  }
 
   @override
-  Future<void> cancelTaskReminder(int taskId) async {}
+  Future<void> cancelTaskReminder(int taskId) async {
+    canceledTasks.add(taskId);
+  }
 
   @override
   Future<void> scheduleActivityReminder({
     required int activityId,
     required String title,
     required DateTime scheduledAt,
+    int? categoryId,
   }) async {
-    scheduledActivities.add(
-      (activityId: activityId, title: title, scheduledAt: scheduledAt),
-    );
+    scheduledActivities.add((
+      activityId: activityId,
+      title: title,
+      scheduledAt: scheduledAt,
+      categoryId: categoryId,
+    ));
   }
 
   @override
@@ -178,6 +211,136 @@ void main() {
       );
       await activityRepository.deleteActivity(deletedId);
       expect(fakeNotifications.canceledActivities, contains(deletedId));
+    });
+
+    test('notification payload encoding and action handler execute MARK_DONE, START_TIMER, and SNOOZE_10M',
+        () async {
+      final rawTaskPayload = NotificationService.encodePayload(
+        type: 'task',
+        id: 42,
+        title: 'Pay rent',
+        categoryId: 2,
+      );
+      final decoded = NotificationService.decodePayload(rawTaskPayload);
+      expect(decoded, {
+        'type': 'task',
+        'id': 42,
+        'title': 'Pay rent',
+        'categoryId': 2,
+      });
+      expect(NotificationService.decodePayload('not-json'), isNull);
+
+      final taskId = await taskRepository.createTask(
+        title: 'Submit invoice',
+        categoryId: 1,
+        reminderAt: DateTime.now().add(const Duration(hours: 1)),
+      );
+      final fixedNow = DateTime(2026, 12, 2, 12, 0);
+
+      // Snooze task reminder 10 minutes ahead.
+      await handleNotificationActionResponse(
+        NotificationResponse(
+          notificationResponseType:
+              NotificationResponseType.selectedNotificationAction,
+          id: taskId,
+          actionId: NotificationService.actionSnooze10m,
+          payload: NotificationService.encodePayload(
+            type: 'task',
+            id: taskId,
+            title: 'Submit invoice',
+            categoryId: 1,
+          ),
+        ),
+        taskRepository: taskRepository,
+        activityRepository: activityRepository,
+        notifications: fakeNotifications,
+        now: fixedNow,
+      );
+      expect(
+        fakeNotifications.scheduledTasks.last.scheduledAt,
+        fixedNow.add(const Duration(minutes: 10)),
+      );
+      expect(fakeNotifications.scheduledTasks.last.categoryId, 1);
+
+      // Mark task done from notification action.
+      await handleNotificationActionResponse(
+        NotificationResponse(
+          notificationResponseType:
+              NotificationResponseType.selectedNotificationAction,
+          id: taskId,
+          actionId: NotificationService.actionMarkDone,
+          payload: NotificationService.encodePayload(
+            type: 'task',
+            id: taskId,
+            title: 'Submit invoice',
+            categoryId: 1,
+          ),
+        ),
+        taskRepository: taskRepository,
+        activityRepository: activityRepository,
+        notifications: fakeNotifications,
+      );
+      expect(await taskRepository.watchAllActiveTasks().first, isEmpty);
+      expect(fakeNotifications.canceledTasks, contains(taskId));
+
+      // Snooze & start timer on a planned activity.
+      final futureStart = DateTime.now().add(const Duration(hours: 2));
+      final activityId = await activityRepository.createActivity(
+        title: 'Design review',
+        categoryId: 1,
+        startTime: futureStart,
+        endTime: futureStart.add(const Duration(hours: 1)),
+        isPlanned: true,
+      );
+
+      await handleNotificationActionResponse(
+        NotificationResponse(
+          notificationResponseType:
+              NotificationResponseType.selectedNotificationAction,
+          id: NotificationService.activityNotificationOffset + activityId,
+          actionId: NotificationService.actionSnooze10m,
+          payload: NotificationService.encodePayload(
+            type: 'activity',
+            id: activityId,
+            title: 'Design review',
+            categoryId: 1,
+          ),
+        ),
+        taskRepository: taskRepository,
+        activityRepository: activityRepository,
+        notifications: fakeNotifications,
+        now: fixedNow,
+      );
+      expect(
+        fakeNotifications.scheduledActivities.last.scheduledAt,
+        fixedNow.add(const Duration(minutes: 10)),
+      );
+
+      await handleNotificationActionResponse(
+        NotificationResponse(
+          notificationResponseType:
+              NotificationResponseType.selectedNotificationAction,
+          id: NotificationService.activityNotificationOffset + activityId,
+          actionId: NotificationService.actionStartTimer,
+          payload: NotificationService.encodePayload(
+            type: 'activity',
+            id: activityId,
+            title: 'Design review',
+            categoryId: 1,
+          ),
+        ),
+        taskRepository: taskRepository,
+        activityRepository: activityRepository,
+        notifications: fakeNotifications,
+      );
+
+      final todayActivities =
+          await activityRepository.watchActivitiesForDate(DateTime.now()).first;
+      final started =
+          todayActivities.singleWhere((activity) => activity.id == activityId);
+      expect(started.isPlanned, isFalse);
+      expect(started.endTime, isNull);
+      expect(fakeNotifications.canceledActivities, contains(activityId));
     });
 
     test('dailyScheduleProvider surfaces overdue incomplete tasks only on today and updates on date switch',

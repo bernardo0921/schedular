@@ -1,3 +1,4 @@
+import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -10,7 +11,11 @@ import '../../helpers/test_database.dart';
 
 class _FakeNotificationService implements NotificationService {
   @override
-  Future<void> initialize() async {}
+  Future<void> initialize({
+    DidReceiveNotificationResponseCallback? onDidReceiveNotificationResponse,
+    DidReceiveBackgroundNotificationResponseCallback?
+        onDidReceiveBackgroundNotificationResponse,
+  }) async {}
 
   @override
   Future<void> requestPermissions() async {}
@@ -20,6 +25,7 @@ class _FakeNotificationService implements NotificationService {
     required int taskId,
     required String title,
     required DateTime scheduledAt,
+    int? categoryId,
   }) async {}
 
   @override
@@ -30,6 +36,7 @@ class _FakeNotificationService implements NotificationService {
     required int activityId,
     required String title,
     required DateTime scheduledAt,
+    int? categoryId,
   }) async {}
 
   @override

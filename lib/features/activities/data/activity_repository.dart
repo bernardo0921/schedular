@@ -86,6 +86,7 @@ class ActivityRepository {
         activityId: id,
         title: trimmedTitle,
         scheduledAt: startTime,
+        categoryId: categoryId,
       );
     }
 
@@ -101,10 +102,54 @@ class ActivityRepository {
         activityId: activity.id,
         title: activity.title,
         scheduledAt: activity.startTime,
+        categoryId: activity.categoryId,
       );
     } else {
       await _notifications.cancelActivityReminder(activity.id);
     }
+  }
+
+  /// Starts a live running timer (`endTime = null, isPlanned = false`),
+  /// stopping any currently active timer first.
+  ///
+  /// When [activityId] matches an existing row (e.g., a planned block), that
+  /// row is converted in place and its planned alarm is canceled.
+  Future<int> startActivityTimer({
+    int? activityId,
+    required String title,
+    int? taskId,
+    int? categoryId,
+  }) async {
+    final now = DateTime.now();
+
+    await (_db.update(_db.activities)
+          ..where((a) => a.endTime.isNull() & a.isPlanned.equals(false)))
+        .write(ActivitiesCompanion(endTime: Value(now)));
+
+    if (activityId != null) {
+      final existing = await (_db.select(_db.activities)
+            ..where((a) => a.id.equals(activityId)))
+          .getSingleOrNull();
+      if (existing != null) {
+        await updateActivity(
+          existing.copyWith(
+            startTime: now,
+            endTime: const Value(null),
+            isPlanned: false,
+          ),
+        );
+        return existing.id;
+      }
+    }
+
+    return createActivity(
+      title: title,
+      taskId: taskId,
+      categoryId: categoryId,
+      startTime: now,
+      endTime: null,
+      isPlanned: false,
+    );
   }
 
   /// Converts a planned [activity] into a completed logged session and cancels its alert.

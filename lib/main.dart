@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:schedule/core/notifications/notification_action_handler.dart';
 import 'package:schedule/core/notifications/notification_service.dart';
 import 'package:schedule/core/router/app_router.dart';
 import 'package:schedule/core/theme/app_theme.dart';
@@ -13,7 +14,19 @@ Future<void> main() async {
 
   final container = ProviderContainer();
   final notifications = container.read(notificationServiceProvider);
-  await notifications.initialize();
+  await notifications.initialize(
+    onDidReceiveNotificationResponse: (response) {
+      unawaited(
+        handleNotificationActionResponse(
+          response,
+          taskRepository: container.read(taskRepositoryProvider),
+          activityRepository: container.read(activityRepositoryProvider),
+          notifications: notifications,
+        ),
+      );
+    },
+    onDidReceiveBackgroundNotificationResponse: notificationTapBackground,
+  );
 
   final activeTasks = await container
       .read(taskRepositoryProvider)

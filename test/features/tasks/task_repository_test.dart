@@ -1,4 +1,5 @@
 import 'package:drift/drift.dart' show Value;
+import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:schedule/core/database/app_database.dart';
 import 'package:schedule/core/notifications/notification_service.dart';
@@ -12,7 +13,11 @@ class FakeNotificationService implements NotificationService {
   bool initialized = false;
 
   @override
-  Future<void> initialize() async {
+  Future<void> initialize({
+    DidReceiveNotificationResponseCallback? onDidReceiveNotificationResponse,
+    DidReceiveBackgroundNotificationResponseCallback?
+        onDidReceiveBackgroundNotificationResponse,
+  }) async {
     initialized = true;
   }
 
@@ -24,6 +29,7 @@ class FakeNotificationService implements NotificationService {
     required int taskId,
     required String title,
     required DateTime scheduledAt,
+    int? categoryId,
   }) async {
     scheduled.add((taskId: taskId, title: title, scheduledAt: scheduledAt));
   }
@@ -38,6 +44,7 @@ class FakeNotificationService implements NotificationService {
     required int activityId,
     required String title,
     required DateTime scheduledAt,
+    int? categoryId,
   }) async {}
 
   @override

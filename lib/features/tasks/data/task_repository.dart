@@ -146,6 +146,7 @@ class TaskRepository {
         taskId: id,
         title: title.trim(),
         scheduledAt: reminderAt,
+        categoryId: categoryId,
       );
     }
 
@@ -161,6 +162,7 @@ class TaskRepository {
         taskId: task.id,
         title: task.title,
         scheduledAt: task.reminderAt!,
+        categoryId: task.categoryId,
       );
     } else {
       await _notifications.cancelTaskReminder(task.id);
@@ -189,6 +191,7 @@ class TaskRepository {
         taskId: taskId,
         title: task.title,
         scheduledAt: task.reminderAt!,
+        categoryId: task.categoryId,
       );
     }
   }
@@ -223,6 +226,7 @@ class TaskRepository {
         taskId: task.id,
         title: task.title,
         scheduledAt: task.reminderAt!,
+        categoryId: task.categoryId,
       );
     }
   }
