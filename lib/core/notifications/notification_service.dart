@@ -136,11 +136,11 @@ class NotificationService {
   void _initializeLocalTimezone() {
     tz_data.initializeTimeZones();
     final now = DateTime.now();
-    final targetOffsetMs = now.timeZoneOffset.inMilliseconds;
+    final targetOffset = now.timeZoneOffset;
 
     tz.Location? matched;
     for (final location in tz.timeZoneDatabase.locations.values) {
-      if (location.currentTimeZone.offset == targetOffsetMs) {
+      if (location.currentTimeZone.offset == targetOffset) {
         matched ??= location;
         if (location.currentTimeZone.abbreviation == now.timeZoneName) {
           matched = location;

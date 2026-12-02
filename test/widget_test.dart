@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:schedule/core/database/database_provider.dart';
 import 'package:schedule/features/activities/presentation/screens/activity_tracker_screen.dart';
 import 'package:schedule/features/insights/presentation/screens/insights_screen.dart';
@@ -56,5 +57,9 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(DailyTimelineScreen), findsOneWidget);
     expect(find.byType(InsightsScreen), findsNothing);
+
+    // Unmount ProviderScope and flush Drift's zero-duration stream close timer.
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(Duration.zero);
   });
 }

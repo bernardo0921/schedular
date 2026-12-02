@@ -45,6 +45,11 @@ void main() {
     );
   }
 
+  Future<void> disposeTreeAndFlushDrift(WidgetTester tester) async {
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(Duration.zero);
+  }
+
   group('TaskListScreen', () {
     testWidgets(
         'creates a task via TaskFormSheet and completes it across filters',
@@ -70,6 +75,8 @@ void main() {
       await tester.tap(find.text('High'));
       await tester.pumpAndSettle();
 
+      await tester.ensureVisible(find.text('Create Task'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Create Task'));
       await tester.pumpAndSettle();
 
@@ -87,6 +94,8 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Buy groceries'), findsOneWidget);
+
+      await disposeTreeAndFlushDrift(tester);
     });
 
     testWidgets('swipe to delete removes task and Undo restores it',
@@ -100,6 +109,8 @@ void main() {
         find.widgetWithText(TextFormField, 'Title'),
         'Swipe me',
       );
+      await tester.ensureVisible(find.text('Create Task'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Create Task'));
       await tester.pumpAndSettle();
 
@@ -115,6 +126,8 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Swipe me'), findsOneWidget);
+
+      await disposeTreeAndFlushDrift(tester);
     });
   });
 }

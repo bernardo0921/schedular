@@ -131,7 +131,7 @@ class _TaskFormSheetState extends ConsumerState<TaskFormSheet> {
     final bottomInset = MediaQuery.of(context).viewInsets.bottom;
 
     return Padding(
-      padding: EdgeInsets.fromLTRB(20, 20, 20, 20 + bottomInset),
+      padding: EdgeInsets.fromLTRB(20, 16, 20, 16 + bottomInset),
       child: SingleChildScrollView(
         child: Form(
           key: _formKey,
@@ -143,7 +143,7 @@ class _TaskFormSheetState extends ConsumerState<TaskFormSheet> {
                 _isEditing ? 'Edit Task' : 'New Task',
                 style: Theme.of(context).textTheme.titleLarge,
               ),
-              const SizedBox(height: 16),
+              const SizedBox(height: 12),
               TextFormField(
                 controller: _titleController,
                 autofocus: !_isEditing,
@@ -151,6 +151,7 @@ class _TaskFormSheetState extends ConsumerState<TaskFormSheet> {
                 decoration: const InputDecoration(
                   labelText: 'Title',
                   hintText: 'What needs to get done?',
+                  counterText: '',
                 ),
                 textInputAction: TextInputAction.next,
                 validator: (value) {
@@ -160,17 +161,17 @@ class _TaskFormSheetState extends ConsumerState<TaskFormSheet> {
                   return null;
                 },
               ),
-              const SizedBox(height: 12),
+              const SizedBox(height: 10),
               TextFormField(
                 controller: _notesController,
-                maxLines: 3,
-                minLines: 2,
+                maxLines: 2,
+                minLines: 1,
                 decoration: const InputDecoration(
                   labelText: 'Notes (optional)',
                   hintText: 'Add extra details...',
                 ),
               ),
-              const SizedBox(height: 16),
+              const SizedBox(height: 12),
               categoriesAsync.when(
                 data: (categories) {
                   return DropdownButtonFormField<int?>(
@@ -208,12 +209,12 @@ class _TaskFormSheetState extends ConsumerState<TaskFormSheet> {
                 loading: () => const LinearProgressIndicator(),
                 error: (_, _) => const SizedBox.shrink(),
               ),
-              const SizedBox(height: 16),
+              const SizedBox(height: 12),
               Text(
                 'Priority',
                 style: Theme.of(context).textTheme.labelLarge,
               ),
-              const SizedBox(height: 8),
+              const SizedBox(height: 6),
               SegmentedButton<int>(
                 segments: const [
                   ButtonSegment<int>(value: 0, label: Text('Low')),
@@ -225,7 +226,7 @@ class _TaskFormSheetState extends ConsumerState<TaskFormSheet> {
                   setState(() => _priority = selection.first);
                 },
               ),
-              const SizedBox(height: 16),
+              const SizedBox(height: 10),
               _DatePickerRow(
                 icon: Icons.event_outlined,
                 label: 'Due date & time',
@@ -239,7 +240,6 @@ class _TaskFormSheetState extends ConsumerState<TaskFormSheet> {
                 },
                 onClear: () => setState(() => _dueAt = null),
               ),
-              const SizedBox(height: 8),
               _DatePickerRow(
                 icon: Icons.notifications_outlined,
                 label: 'Reminder',
@@ -253,7 +253,7 @@ class _TaskFormSheetState extends ConsumerState<TaskFormSheet> {
                 },
                 onClear: () => setState(() => _reminderAt = null),
               ),
-              const SizedBox(height: 20),
+              const SizedBox(height: 12),
               FilledButton(
                 onPressed: _isSaving ? null : _submit,
                 child: Text(_isEditing ? 'Save Changes' : 'Create Task'),
