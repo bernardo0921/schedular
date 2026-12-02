@@ -10,12 +10,16 @@ class TimeBlockSlot extends StatelessWidget {
     super.key,
     required this.block,
     this.category,
+    this.currentTime,
     this.onTap,
+    this.onConfirmAndLog,
   });
 
   final TimelineBlock block;
   final Category? category;
+  final DateTime? currentTime;
   final VoidCallback? onTap;
+  final VoidCallback? onConfirmAndLog;
 
   @override
   Widget build(BuildContext context) {
@@ -24,14 +28,21 @@ class TimeBlockSlot extends StatelessWidget {
     final activity = block.activity;
     final accentColor = AppTheme.categoryColor(category?.colorHex);
     final isPlanned = activity.isPlanned;
+    final now = currentTime ?? DateTime.now();
+    final endTime = activity.endTime;
+
+    final isInProgress = isPlanned &&
+        endTime != null &&
+        !now.isBefore(activity.startTime) &&
+        now.isBefore(endTime);
+    final isPastPlanned =
+        isPlanned && endTime != null && !now.isBefore(endTime);
 
     final startText = TimeOfDay.fromDateTime(activity.startTime).format(context);
-    final endText = activity.endTime != null
-        ? TimeOfDay.fromDateTime(activity.endTime!).format(context)
-        : 'Active';
-    final duration = (activity.endTime ?? DateTime.now())
-        .difference(activity.startTime);
-    final durationText = activity.endTime != null
+    final endText =
+        endTime != null ? TimeOfDay.fromDateTime(endTime).format(context) : 'Active';
+    final duration = (endTime ?? now).difference(activity.startTime);
+    final durationText = endTime != null
         ? DateTimeUtils.formatDurationShort(duration)
         : 'Running • ${DateTimeUtils.formatDurationShort(duration)}';
 
@@ -68,7 +79,11 @@ class TimeBlockSlot extends StatelessWidget {
                         ),
                       ),
                       const SizedBox(width: 8),
-                      _TypeBadge(isPlanned: isPlanned, color: accentColor),
+                      _TypeBadge(
+                        isPlanned: isPlanned,
+                        isInProgress: isInProgress,
+                        color: accentColor,
+                      ),
                     ],
                   ),
                   const SizedBox(height: 6),
@@ -157,6 +172,20 @@ class TimeBlockSlot extends StatelessWidget {
                       ),
                     ),
                   ],
+                  if (isPastPlanned && onConfirmAndLog != null) ...[
+                    const SizedBox(height: 10),
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: FilledButton.tonalIcon(
+                        onPressed: onConfirmAndLog,
+                        icon: const Icon(Icons.check_circle_outline, size: 16),
+                        label: const Text('Confirm & Log'),
+                        style: FilledButton.styleFrom(
+                          visualDensity: VisualDensity.compact,
+                        ),
+                      ),
+                    ),
+                  ],
                 ],
               ),
             ),
@@ -164,6 +193,20 @@ class TimeBlockSlot extends StatelessWidget {
         ),
       ),
     );
+
+    if (isInProgress) {
+      return Material(
+        color: accentColor.withValues(alpha: 0.10),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(14),
+          side: BorderSide(
+            color: block.hasOverlap ? colorScheme.error : accentColor,
+            width: 2,
+          ),
+        ),
+        child: cardContent,
+      );
+    }
 
     if (isPlanned) {
       return CustomPaint(
@@ -201,29 +244,37 @@ class TimeBlockSlot extends StatelessWidget {
 class _TypeBadge extends StatelessWidget {
   const _TypeBadge({
     required this.isPlanned,
+    required this.isInProgress,
     required this.color,
   });
 
   final bool isPlanned;
+  final bool isInProgress;
   final Color color;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final label = isPlanned ? 'Planned' : 'Logged';
-    final icon = isPlanned
-        ? Icons.event_available_outlined
-        : Icons.check_circle_outline;
+    final label = isInProgress
+        ? 'In Progress'
+        : isPlanned
+            ? 'Planned'
+            : 'Logged';
+    final icon = isInProgress
+        ? Icons.play_circle_outline
+        : isPlanned
+            ? Icons.event_available_outlined
+            : Icons.check_circle_outline;
 
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
       decoration: BoxDecoration(
-        color: isPlanned
+        color: isPlanned && !isInProgress
             ? Colors.transparent
             : color.withValues(alpha: 0.2),
         borderRadius: BorderRadius.circular(8),
         border: Border.all(
-          color: color.withValues(alpha: isPlanned ? 0.7 : 0.4),
+          color: color.withValues(alpha: isPlanned && !isInProgress ? 0.7 : 0.4),
         ),
       ),
       child: Row(

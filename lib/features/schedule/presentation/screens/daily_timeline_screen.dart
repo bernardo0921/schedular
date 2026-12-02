@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:schedule/core/database/app_database.dart';
 import 'package:schedule/core/theme/app_theme.dart';
 import 'package:schedule/core/utils/date_time_utils.dart';
+import 'package:schedule/features/activities/presentation/providers/activity_providers.dart';
 import 'package:schedule/features/activities/presentation/widgets/activity_form_sheet.dart';
 import 'package:schedule/features/schedule/presentation/providers/schedule_providers.dart';
 import 'package:schedule/features/schedule/presentation/widgets/day_strip_calendar.dart';
@@ -26,6 +27,7 @@ class _DailyTimelineScreenState extends ConsumerState<DailyTimelineScreen> {
     final selectedDate = ref.watch(selectedScheduleDateProvider);
     final scheduleAsync = ref.watch(dailyScheduleProvider);
     final categoriesAsync = ref.watch(categoriesStreamProvider);
+    final currentTime = ref.watch(currentTimeProvider).value ?? DateTime.now();
 
     final categoryMap = <int, Category>{
       for (final category in categoriesAsync.value ?? <Category>[])
@@ -99,10 +101,16 @@ class _DailyTimelineScreenState extends ConsumerState<DailyTimelineScreen> {
                               ? null
                               : categoryMap[schedule
                                   .timelineBlocks[i].activity.categoryId],
+                          currentTime: currentTime,
                           onTap: () => ActivityFormSheet.show(
                             context,
                             activity: schedule.timelineBlocks[i].activity,
                           ),
+                          onConfirmAndLog: () => ref
+                              .read(activityRepositoryProvider)
+                              .confirmAndLogActivity(
+                                schedule.timelineBlocks[i].activity,
+                              ),
                         ),
                         if (i < schedule.timelineBlocks.length - 1)
                           const SizedBox(height: 10),

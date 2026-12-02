@@ -15,8 +15,15 @@ import 'package:schedule/features/tasks/data/task_repository.dart';
 import '../../helpers/test_database.dart';
 
 class _FakeNotificationService implements NotificationService {
+  final List<({int activityId, String title, DateTime scheduledAt})>
+      scheduledActivities = [];
+  final List<int> canceledActivities = [];
+
   @override
   Future<void> initialize() async {}
+
+  @override
+  Future<void> requestPermissions() async {}
 
   @override
   Future<void> scheduleTaskReminder({
@@ -29,26 +36,47 @@ class _FakeNotificationService implements NotificationService {
   Future<void> cancelTaskReminder(int taskId) async {}
 
   @override
+  Future<void> scheduleActivityReminder({
+    required int activityId,
+    required String title,
+    required DateTime scheduledAt,
+  }) async {
+    scheduledActivities.add(
+      (activityId: activityId, title: title, scheduledAt: scheduledAt),
+    );
+  }
+
+  @override
+  Future<void> cancelActivityReminder(int activityId) async {
+    canceledActivities.add(activityId);
+  }
+
+  @override
   Future<void> rescheduleAllPendingReminders(List<Task> tasks) async {}
+
+  @override
+  Future<void> rescheduleAllPlannedActivities(
+    List<Activity> activities,
+  ) async {}
 }
 
 void main() {
   group('Schedule providers & overlap unit tests', () {
     late AppDatabase db;
+    late _FakeNotificationService fakeNotifications;
     late TaskRepository taskRepository;
     late ActivityRepository activityRepository;
     late ProviderContainer container;
 
     setUp(() {
       db = createTestDatabase();
-      taskRepository = TaskRepository(db, _FakeNotificationService());
-      activityRepository = ActivityRepository(db);
+      fakeNotifications = _FakeNotificationService();
+      taskRepository = TaskRepository(db, fakeNotifications);
+      activityRepository = ActivityRepository(db, fakeNotifications);
       container = ProviderContainer(
         overrides: [
           appDatabaseProvider.overrideWithValue(db),
-          notificationServiceProvider.overrideWithValue(
-            _FakeNotificationService(),
-          ),
+          notificationServiceProvider.overrideWithValue(fakeNotifications),
         ],
       );
     });
@@ -110,6 +138,46 @@ void main() {
       expect(blocks[0].hasOverlap, isTrue);
       expect(blocks[1].hasOverlap, isTrue);
       expect(blocks[2].hasOverlap, isFalse);
+    });
+
+    test('ActivityRepository schedules, cancels, and logs planned activity reminders',
+        () async {
+      final futureStart = DateTime.now().add(const Duration(hours: 2));
+      final futureEnd = futureStart.add(const Duration(hours: 1));
+
+      final id = await activityRepository.createActivity(
+        title: 'Future focus block',
+        startTime: futureStart,
+        endTime: futureEnd,
+        isPlanned: true,
+      );
+
+      expect(fakeNotifications.scheduledActivities, hasLength(1));
+      expect(fakeNotifications.scheduledActivities.single.activityId, id);
+      expect(
+        fakeNotifications.scheduledActivities.single.scheduledAt,
+        futureStart,
+      );
+
+      final created =
+          (await activityRepository.watchFuturePlannedActivities().first)
+              .single;
+      await activityRepository.confirmAndLogActivity(created);
+
+      expect(fakeNotifications.canceledActivities, contains(id));
+      expect(
+        await activityRepository.watchFuturePlannedActivities().first,
+        isEmpty,
+      );
+
+      final deletedId = await activityRepository.createActivity(
+        title: 'Canceled block',
+        startTime: futureStart,
+        endTime: futureEnd,
+        isPlanned: true,
+      );
+      await activityRepository.deleteActivity(deletedId);
+      expect(fakeNotifications.canceledActivities, contains(deletedId));
     });
 
     test('dailyScheduleProvider surfaces overdue incomplete tasks only on today and updates on date switch',
@@ -188,13 +256,16 @@ void main() {
       await tester.pump(Duration.zero);
     }
 
-    Widget buildTestApp(AppDatabase db) {
+    Widget buildTestApp(
+      AppDatabase db, {
+      required _FakeNotificationService notifications,
+      required DateTime fixedNow,
+    }) {
       return ProviderScope(
         overrides: [
           appDatabaseProvider.overrideWithValue(db),
-          notificationServiceProvider.overrideWithValue(
-            _FakeNotificationService(),
-          ),
+          notificationServiceProvider.overrideWithValue(notifications),
+          currentTimeProvider.overrideWithValue(AsyncData(fixedNow)),
         ],
         child: const MaterialApp(
           home: DailyTimelineScreen(),
@@ -208,11 +279,14 @@ void main() {
       final db = createTestDatabase();
       addTearDown(db.close);
 
-      final taskRepo = TaskRepository(db, _FakeNotificationService());
-      final activityRepo = ActivityRepository(db);
+      final fakeNotifications = _FakeNotificationService();
+      final taskRepo = TaskRepository(db, fakeNotifications);
+      final activityRepo = ActivityRepository(db, fakeNotifications);
 
       final now = DateTime.now();
       final today = DateTimeUtils.startOfDay(now);
+      final fixedNow = DateTime(today.year, today.month, today.day, 8, 30);
+
       // Choose another day within the same Monday-Sunday week as today so its day pill is visible immediately.
       final otherDayInWeek = today.weekday == DateTime.sunday
           ? DateTime(today.year, today.month, today.day - 1)
@@ -251,7 +325,13 @@ void main() {
         isPlanned: false,
       );
 
-      await tester.pumpWidget(buildTestApp(db));
+      await tester.pumpWidget(
+        buildTestApp(
+          db,
+          notifications: fakeNotifications,
+          fixedNow: fixedNow,
+        ),
+      );
       await tester.pumpAndSettle();
 
       expect(find.byType(DayStripCalendar), findsOneWidget);
@@ -311,6 +391,53 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Finish sprint review'), findsNWidgets(2));
       expect(find.text('Other day task'), findsNothing);
+
+      await disposeTreeAndFlushDrift(tester);
+    });
+
+    testWidgets(
+        'highlights active planned block as In Progress and converts finished planned block via Confirm & Log',
+        (tester) async {
+      final db = createTestDatabase();
+      addTearDown(db.close);
+
+      final fakeNotifications = _FakeNotificationService();
+      final activityRepo = ActivityRepository(db, fakeNotifications);
+
+      final today = DateTimeUtils.startOfDay(DateTime.now());
+      final fixedNow = DateTime(today.year, today.month, today.day, 10, 30);
+
+      final pastId = await activityRepo.createActivity(
+        title: 'Morning Standup',
+        startTime: DateTime(today.year, today.month, today.day, 9, 0),
+        endTime: DateTime(today.year, today.month, today.day, 9, 30),
+        isPlanned: true,
+      );
+      await activityRepo.createActivity(
+        title: 'Active Coding Block',
+        startTime: DateTime(today.year, today.month, today.day, 10, 0),
+        endTime: DateTime(today.year, today.month, today.day, 11, 0),
+        isPlanned: true,
+      );
+
+      await tester.pumpWidget(
+        buildTestApp(
+          db,
+          notifications: fakeNotifications,
+          fixedNow: fixedNow,
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('In Progress'), findsOneWidget);
+      expect(find.text('Confirm & Log'), findsOneWidget);
+
+      await tester.tap(find.text('Confirm & Log'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Confirm & Log'), findsNothing);
+      expect(find.text('Logged'), findsOneWidget);
+      expect(fakeNotifications.canceledActivities, contains(pastId));
 
       await disposeTreeAndFlushDrift(tester);
     });

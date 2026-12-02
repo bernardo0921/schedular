@@ -17,6 +17,9 @@ class FakeNotificationService implements NotificationService {
   }
 
   @override
+  Future<void> requestPermissions() async {}
+
+  @override
   Future<void> scheduleTaskReminder({
     required int taskId,
     required String title,
@@ -31,7 +34,22 @@ class FakeNotificationService implements NotificationService {
   }
 
   @override
+  Future<void> scheduleActivityReminder({
+    required int activityId,
+    required String title,
+    required DateTime scheduledAt,
+  }) async {}
+
+  @override
+  Future<void> cancelActivityReminder(int activityId) async {}
+
+  @override
   Future<void> rescheduleAllPendingReminders(List<Task> tasks) async {}
+
+  @override
+  Future<void> rescheduleAllPlannedActivities(
+    List<Activity> activities,
+  ) async {}
 }
 
 void main() {

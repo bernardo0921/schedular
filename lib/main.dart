@@ -1,8 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:schedule/core/notifications/notification_service.dart';
 import 'package:schedule/core/router/app_router.dart';
 import 'package:schedule/core/theme/app_theme.dart';
+import 'package:schedule/features/activities/presentation/providers/activity_providers.dart';
 import 'package:schedule/features/tasks/presentation/providers/task_providers.dart';
 
 Future<void> main() async {
@@ -11,11 +14,18 @@ Future<void> main() async {
   final container = ProviderContainer();
   final notifications = container.read(notificationServiceProvider);
   await notifications.initialize();
+
   final activeTasks = await container
       .read(taskRepositoryProvider)
       .watchAllActiveTasks()
       .first;
+  final futurePlannedActivities = await container
+      .read(activityRepositoryProvider)
+      .watchFuturePlannedActivities()
+      .first;
+
   await notifications.rescheduleAllPendingReminders(activeTasks);
+  await notifications.rescheduleAllPlannedActivities(futurePlannedActivities);
 
   runApp(
     UncontrolledProviderScope(
@@ -23,6 +33,15 @@ Future<void> main() async {
       child: const ScheduleApp(),
     ),
   );
+
+  WidgetsBinding.instance.addPostFrameCallback((_) {
+    unawaited(() async {
+      await notifications.requestPermissions();
+      await notifications.rescheduleAllPendingReminders(activeTasks);
+      await notifications
+          .rescheduleAllPlannedActivities(futurePlannedActivities);
+    }());
+  });
 }
 
 /// Root application widget configured with Riverpod, GoRouter, and Material 3 theme.

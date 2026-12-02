@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:schedule/core/database/app_database.dart';
@@ -10,15 +11,23 @@ final notificationServiceProvider = Provider<NotificationService>((ref) {
   return NotificationService();
 });
 
-/// Wraps local notification scheduling and timezone setup for task reminders.
+/// Wraps local notification scheduling and timezone setup for tasks and planned activities.
 class NotificationService {
   NotificationService([FlutterLocalNotificationsPlugin? plugin])
       : _plugin = plugin ?? FlutterLocalNotificationsPlugin();
 
-  static const String _channelId = 'task_reminders';
-  static const String _channelName = 'Task Reminders';
-  static const String _channelDescription =
+  static const String _taskChannelId = 'task_reminders';
+  static const String _taskChannelName = 'Task Reminders';
+  static const String _taskChannelDescription =
       'Scheduled reminders for upcoming tasks';
+
+  static const String _activityChannelId = 'activity_reminders';
+  static const String _activityChannelName = 'Planned Activities';
+  static const String _activityChannelDescription =
+      'Alerts when a planned schedule block starts';
+
+  /// Notification ID offset so planned activity IDs never collide with task IDs.
+  static const int activityNotificationOffset = 100000;
 
   final FlutterLocalNotificationsPlugin _plugin;
   bool _initialized = false;
@@ -56,19 +65,47 @@ class NotificationService {
     await _plugin.initialize(settings: initSettings);
 
     if (defaultTargetPlatform == TargetPlatform.android) {
-      const channel = AndroidNotificationChannel(
-        _channelId,
-        _channelName,
-        description: _channelDescription,
-        importance: Importance.high,
+      final androidPlugin = _plugin.resolvePlatformSpecificImplementation<
+          AndroidFlutterLocalNotificationsPlugin>();
+      await androidPlugin?.createNotificationChannel(
+        const AndroidNotificationChannel(
+          _taskChannelId,
+          _taskChannelName,
+          description: _taskChannelDescription,
+          importance: Importance.high,
+        ),
       );
-      await _plugin
-          .resolvePlatformSpecificImplementation<
-              AndroidFlutterLocalNotificationsPlugin>()
-          ?.createNotificationChannel(channel);
+      await androidPlugin?.createNotificationChannel(
+        const AndroidNotificationChannel(
+          _activityChannelId,
+          _activityChannelName,
+          description: _activityChannelDescription,
+          importance: Importance.high,
+        ),
+      );
     }
 
     _initialized = true;
+  }
+
+  /// Requests OS notification and exact-alarm permissions on Android 13/14+.
+  Future<void> requestPermissions() async {
+    await initialize();
+
+    if (kIsWeb) return;
+
+    if (defaultTargetPlatform == TargetPlatform.android) {
+      final androidPlugin = _plugin.resolvePlatformSpecificImplementation<
+          AndroidFlutterLocalNotificationsPlugin>();
+      if (androidPlugin == null) return;
+
+      await androidPlugin.requestNotificationsPermission();
+      final canExact =
+          await androidPlugin.canScheduleExactNotifications() ?? false;
+      if (!canExact) {
+        await androidPlugin.requestExactAlarmsPermission();
+      }
+    }
   }
 
   /// Schedules a local reminder notification for a task at [scheduledAt].
@@ -86,26 +123,14 @@ class NotificationService {
 
     if (!_isSchedulingSupported) return;
 
-    final scheduledDate = tz.TZDateTime.from(scheduledAt, tz.local);
-    const details = NotificationDetails(
-      android: AndroidNotificationDetails(
-        _channelId,
-        _channelName,
-        channelDescription: _channelDescription,
-        importance: Importance.high,
-        priority: Priority.high,
-      ),
-      iOS: DarwinNotificationDetails(),
-      macOS: DarwinNotificationDetails(),
-    );
-
-    await _plugin.zonedSchedule(
-      id: taskId,
-      title: 'Task Reminder',
-      body: title,
-      scheduledDate: scheduledDate,
-      notificationDetails: details,
-      androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
+    await _scheduleNotification(
+      notificationId: taskId,
+      channelId: _taskChannelId,
+      channelName: _taskChannelName,
+      channelDescription: _taskChannelDescription,
+      notificationTitle: 'Task Reminder',
+      notificationBody: title,
+      scheduledAt: scheduledAt,
     );
   }
 
@@ -114,6 +139,39 @@ class NotificationService {
     if (!_initialized) return;
     if (!_isMobileOrDesktopSupported) return;
     await _plugin.cancel(id: taskId);
+  }
+
+  /// Schedules a local reminder notification for a planned activity at [scheduledAt].
+  Future<void> scheduleActivityReminder({
+    required int activityId,
+    required String title,
+    required DateTime scheduledAt,
+  }) async {
+    await initialize();
+
+    if (!scheduledAt.isAfter(DateTime.now())) {
+      await cancelActivityReminder(activityId);
+      return;
+    }
+
+    if (!_isSchedulingSupported) return;
+
+    await _scheduleNotification(
+      notificationId: activityNotificationOffset + activityId,
+      channelId: _activityChannelId,
+      channelName: _activityChannelName,
+      channelDescription: _activityChannelDescription,
+      notificationTitle: 'Planned Block Starting',
+      notificationBody: title,
+      scheduledAt: scheduledAt,
+    );
+  }
+
+  /// Cancels any pending or delivered reminder notification for [activityId].
+  Future<void> cancelActivityReminder(int activityId) async {
+    if (!_initialized) return;
+    if (!_isMobileOrDesktopSupported) return;
+    await _plugin.cancel(id: activityNotificationOffset + activityId);
   }
 
   /// Reschedules reminders for all incomplete tasks with future reminder times.
@@ -131,6 +189,84 @@ class NotificationService {
         );
       }
     }
+  }
+
+  /// Reschedules reminders for all future planned activities.
+  Future<void> rescheduleAllPlannedActivities(List<Activity> activities) async {
+    await initialize();
+    final now = DateTime.now();
+
+    for (final activity in activities) {
+      if (activity.isPlanned && activity.startTime.isAfter(now)) {
+        await scheduleActivityReminder(
+          activityId: activity.id,
+          title: activity.title,
+          scheduledAt: activity.startTime,
+        );
+      }
+    }
+  }
+
+  Future<void> _scheduleNotification({
+    required int notificationId,
+    required String channelId,
+    required String channelName,
+    required String channelDescription,
+    required String notificationTitle,
+    required String notificationBody,
+    required DateTime scheduledAt,
+  }) async {
+    final scheduledDate = tz.TZDateTime.from(scheduledAt, tz.local);
+    final details = NotificationDetails(
+      android: AndroidNotificationDetails(
+        channelId,
+        channelName,
+        channelDescription: channelDescription,
+        importance: Importance.high,
+        priority: Priority.high,
+      ),
+      iOS: const DarwinNotificationDetails(),
+      macOS: const DarwinNotificationDetails(),
+    );
+
+    final scheduleMode = await _resolveAndroidScheduleMode();
+    try {
+      await _plugin.zonedSchedule(
+        id: notificationId,
+        title: notificationTitle,
+        body: notificationBody,
+        scheduledDate: scheduledDate,
+        notificationDetails: details,
+        androidScheduleMode: scheduleMode,
+      );
+    } on PlatformException catch (error) {
+      if (error.code == 'exact_alarms_not_permitted' &&
+          scheduleMode != AndroidScheduleMode.inexactAllowWhileIdle) {
+        await _plugin.zonedSchedule(
+          id: notificationId,
+          title: notificationTitle,
+          body: notificationBody,
+          scheduledDate: scheduledDate,
+          notificationDetails: details,
+          androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+        );
+      } else {
+        rethrow;
+      }
+    }
+  }
+
+  Future<AndroidScheduleMode> _resolveAndroidScheduleMode() async {
+    if (defaultTargetPlatform != TargetPlatform.android) {
+      return AndroidScheduleMode.exactAllowWhileIdle;
+    }
+    final androidPlugin = _plugin.resolvePlatformSpecificImplementation<
+        AndroidFlutterLocalNotificationsPlugin>();
+    final canExact =
+        await androidPlugin?.canScheduleExactNotifications() ?? false;
+    return canExact
+        ? AndroidScheduleMode.exactAllowWhileIdle
+        : AndroidScheduleMode.inexactAllowWhileIdle;
   }
 
   void _initializeLocalTimezone() {

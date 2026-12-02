@@ -33,6 +33,22 @@ final selectedScheduleDateProvider =
   SelectedScheduleDateNotifier.new,
 );
 
+/// Emits the current timestamp immediately and refreshes every 30 seconds.
+final currentTimeProvider = StreamProvider<DateTime>((ref) {
+  final controller = StreamController<DateTime>();
+  controller.add(DateTime.now());
+  final timer = Timer.periodic(const Duration(seconds: 30), (_) {
+    if (!controller.isClosed) {
+      controller.add(DateTime.now());
+    }
+  });
+  ref.onDispose(() {
+    timer.cancel();
+    controller.close();
+  });
+  return controller.stream;
+});
+
 /// A planned or logged activity block annotated with overlap metadata.
 @immutable
 class TimelineBlock {
