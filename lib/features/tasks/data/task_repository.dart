@@ -83,6 +83,42 @@ class TaskRepository {
         .watch();
   }
 
+  /// Watches incomplete tasks whose due timestamp is before the start of [reference] (defaults to today).
+  Stream<List<Task>> watchOverdueTasks([DateTime? reference]) {
+    final startOfReference = DateTimeUtils.startOfDay(
+      reference ?? DateTime.now(),
+    );
+
+    return (_db.select(_db.tasks)
+          ..where(
+            (t) =>
+                t.isCompleted.equals(false) &
+                t.dueAt.isSmallerThanValue(startOfReference),
+          )
+          ..orderBy([
+            (t) => OrderingTerm.asc(t.dueAt),
+            (t) => OrderingTerm.desc(t.priority),
+          ]))
+        .watch();
+  }
+
+  /// Watches incomplete tasks with a due date falling within [start]..[end] inclusive.
+  Stream<List<Task>> watchTasksInRange(DateTime start, DateTime end) {
+    final rangeStart = DateTimeUtils.startOfDay(start);
+    final rangeEnd = DateTimeUtils.endOfDay(end);
+
+    return (_db.select(_db.tasks)
+          ..where(
+            (t) =>
+                t.isCompleted.equals(false) &
+                t.dueAt.isBetweenValues(rangeStart, rangeEnd),
+          )
+          ..orderBy([
+            (t) => OrderingTerm.asc(t.dueAt),
+          ]))
+        .watch();
+  }
+
   /// Creates a new task and schedules a reminder if [reminderAt] is provided.
   Future<int> createTask({
     required String title,
